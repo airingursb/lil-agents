@@ -7,6 +7,8 @@ class LilAgentsController {
     var pinnedScreenIndex: Int = -1
     private static let onboardingKey = "hasCompletedOnboarding"
     private var isHiddenForEnvironment = false
+    private(set) var clipboardMonitor = ClipboardMonitor()
+    static let clipboardMonitorEnabledKey = "clipboardMonitorEnabled"
 
     func start() {
         let char1 = WalkerCharacter(videoName: "walk-bruce-01", name: "Bruce")
@@ -53,6 +55,7 @@ class LilAgentsController {
         characters = [char1, char2]
         characters.forEach { $0.controller = self }
 
+        setupClipboardMonitor()
         setupDebugLine()
         startDisplayLink()
 
@@ -77,6 +80,36 @@ class LilAgentsController {
     func completeOnboarding() {
         UserDefaults.standard.set(true, forKey: Self.onboardingKey)
         characters.forEach { $0.isOnboarding = false }
+    }
+
+    // MARK: - Clipboard Monitor
+
+    private func setupClipboardMonitor() {
+        clipboardMonitor.onChange = { [weak self] text in
+            guard let self = self else { return }
+            // Only Bruce (first character) shows the clipboard bubble
+            self.characters.first?.showClipboardSuggestion(text)
+        }
+        if UserDefaults.standard.object(forKey: Self.clipboardMonitorEnabledKey) == nil {
+            UserDefaults.standard.set(true, forKey: Self.clipboardMonitorEnabledKey)
+        }
+        if UserDefaults.standard.bool(forKey: Self.clipboardMonitorEnabledKey) {
+            clipboardMonitor.start()
+        }
+    }
+
+    func setClipboardMonitorEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: Self.clipboardMonitorEnabledKey)
+        if enabled {
+            clipboardMonitor.start()
+        } else {
+            clipboardMonitor.stop()
+            characters.first?.hideClipboardBubble()
+        }
+    }
+
+    var isClipboardMonitorEnabled: Bool {
+        UserDefaults.standard.bool(forKey: Self.clipboardMonitorEnabledKey)
     }
 
     // MARK: - Debug

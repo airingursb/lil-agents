@@ -80,6 +80,12 @@ class WalkerCharacter {
     // Onboarding
     var isOnboarding = false
 
+    // Clipboard bubble state
+    var clipboardContent: String?
+    var clipboardBubbleWindow: NSWindow?
+    var clipboardBubbleExpiry: CFTimeInterval = 0
+    private var clipboardClickMonitor: Any?
+
     // Popover state
     var isIdleForPopover = false
     var popoverWindow: NSWindow?
@@ -185,6 +191,7 @@ class WalkerCharacter {
             window.orderOut(nil)
             popoverWindow?.orderOut(nil)
             thinkingBubbleWindow?.orderOut(nil)
+            clipboardBubbleWindow?.orderOut(nil)
         }
     }
 
@@ -199,6 +206,7 @@ class WalkerCharacter {
         window.orderOut(nil)
         popoverWindow?.orderOut(nil)
         thinkingBubbleWindow?.orderOut(nil)
+        clipboardBubbleWindow?.orderOut(nil)
     }
 
     func showForEnvironmentIfNeeded() {
@@ -209,6 +217,7 @@ class WalkerCharacter {
         walkStartTime += hiddenDuration
         pauseEndTime += hiddenDuration
         completionBubbleExpiry += hiddenDuration
+        clipboardBubbleExpiry += hiddenDuration
         lastPhraseUpdate += hiddenDuration
 
         guard isManuallyVisible else { return }
@@ -316,9 +325,10 @@ class WalkerCharacter {
         queuePlayer.pause()
         queuePlayer.seek(to: .zero)
 
-        // Always clear any bubble (thinking or completion) when popover opens
+        // Always clear any bubble (thinking, completion, or clipboard) when popover opens
         showingCompletion = false
         hideBubble()
+        hideClipboardBubble()
 
         if session == nil {
             let newSession = provider.createSession()
@@ -624,6 +634,164 @@ class WalkerCharacter {
         let clampedY = min(y, screenFrame.maxY - popoverSize.height - 4)
 
         popover.setFrameOrigin(NSPoint(x: x, y: clampedY))
+    }
+
+    // MARK: - Clipboard Bubble
+
+    func showClipboardSuggestion(_ text: String) {
+        // Don't show if popover is open, onboarding, or agent is busy
+        guard !isIdleForPopover, !isOnboarding, !isAgentBusy else { return }
+
+        clipboardContent = text
+        clipboardBubbleExpiry = CACurrentMediaTime() + 8.0
+        showClipboardBubble()
+    }
+
+    private func showClipboardBubble() {
+        let t = resolvedTheme
+        let bubbleText = "要我看看这个吗？"
+        let h = Self.bubbleH
+        let padding: CGFloat = 16
+        let font = t.bubbleFont
+        let textSize = (bubbleText as NSString).size(withAttributes: [.font: font])
+        let bubbleW = max(ceil(textSize.width) + padding * 2, 48)
+
+        if clipboardBubbleWindow == nil {
+            createClipboardBubble()
+        }
+
+        let charFrame = window.frame
+        let x = charFrame.midX - bubbleW / 2
+        let y = charFrame.origin.y + charFrame.height * 0.88
+        clipboardBubbleWindow?.setFrame(CGRect(x: x, y: y, width: bubbleW, height: h), display: false)
+
+        if let container = clipboardBubbleWindow?.contentView {
+            container.frame = NSRect(x: 0, y: 0, width: bubbleW, height: h)
+            container.layer?.backgroundColor = t.bubbleBg.cgColor
+            container.layer?.cornerRadius = t.bubbleCornerRadius
+            container.layer?.borderColor = t.bubbleClipboardBorder.cgColor
+            if let label = container.viewWithTag(200) as? NSTextField {
+                label.font = font
+                let lineH = ceil(textSize.height)
+                let labelY = round((h - lineH) / 2) - 1
+                label.frame = NSRect(x: 0, y: labelY, width: bubbleW, height: lineH + 2)
+                label.stringValue = bubbleText
+                label.textColor = t.bubbleClipboardText
+            }
+        }
+
+        clipboardBubbleWindow?.alphaValue = 1.0
+        clipboardBubbleWindow?.orderFrontRegardless()
+    }
+
+    private func createClipboardBubble() {
+        let t = resolvedTheme
+        let w: CGFloat = 200
+        let h = Self.bubbleH
+        let win = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: w, height: h),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.hasShadow = true
+        win.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 6)
+        win.ignoresMouseEvents = false // Clickable!
+        win.collectionBehavior = [.moveToActiveSpace, .stationary]
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = t.bubbleBg.cgColor
+        container.layer?.cornerRadius = t.bubbleCornerRadius
+        container.layer?.borderWidth = 1
+        container.layer?.borderColor = t.bubbleClipboardBorder.cgColor
+
+        let font = t.bubbleFont
+        let lineH = ceil(("Xg" as NSString).size(withAttributes: [.font: font]).height)
+        let labelY = round((h - lineH) / 2) - 1
+
+        let label = NSTextField(labelWithString: "")
+        label.font = font
+        label.textColor = t.bubbleClipboardText
+        label.alignment = .center
+        label.drawsBackground = false
+        label.isBordered = false
+        label.isEditable = false
+        label.frame = NSRect(x: 0, y: labelY, width: w, height: lineH + 2)
+        label.tag = 200
+        container.addSubview(label)
+
+        win.contentView = container
+        clipboardBubbleWindow = win
+
+        // Click handler on the bubble window
+        clipboardClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self = self,
+                  let bubbleWin = self.clipboardBubbleWindow,
+                  bubbleWin.isVisible else { return event }
+
+            let loc = NSEvent.mouseLocation
+            if bubbleWin.frame.contains(loc) {
+                self.handleClipboardBubbleClick()
+                return nil
+            }
+            return event
+        }
+    }
+
+    func handleClipboardBubbleClick() {
+        guard let content = clipboardContent else { return }
+        hideClipboardBubble()
+
+        // Open popover and auto-send clipboard content
+        if !isIdleForPopover {
+            openPopover()
+        }
+
+        // Truncate very long content for the prompt
+        let truncated = content.count > 5000 ? String(content.prefix(5000)) + "\n..." : content
+        let message = "Please look at this from my clipboard:\n\n```\n\(truncated)\n```"
+
+        // Send after a short delay to let the session start
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.session?.send(message: message)
+            self?.terminalView?.appendUser(message)
+        }
+    }
+
+    func hideClipboardBubble() {
+        clipboardContent = nil
+        clipboardBubbleWindow?.orderOut(nil)
+        if let monitor = clipboardClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            clipboardClickMonitor = nil
+        }
+        clipboardBubbleWindow = nil
+    }
+
+    func updateClipboardBubble() {
+        guard clipboardContent != nil else { return }
+
+        let now = CACurrentMediaTime()
+        if now >= clipboardBubbleExpiry {
+            hideClipboardBubble()
+            return
+        }
+
+        // Hide if popover opened or agent became busy
+        if isIdleForPopover || isAgentBusy {
+            hideClipboardBubble()
+            return
+        }
+
+        // Update position to follow character
+        if let win = clipboardBubbleWindow, win.isVisible {
+            let charFrame = window.frame
+            let bubbleW = win.frame.width
+            let x = charFrame.midX - bubbleW / 2
+            let y = charFrame.origin.y + charFrame.height * 0.88
+            win.setFrameOrigin(NSPoint(x: x, y: y))
+        }
     }
 
     // MARK: - Thinking Bubble
@@ -957,6 +1125,7 @@ class WalkerCharacter {
             window.setFrameOrigin(NSPoint(x: x, y: y))
             updatePopoverPosition()
             updateThinkingBubble()
+            updateClipboardBubble()
             return
         }
 
@@ -1002,5 +1171,6 @@ class WalkerCharacter {
         }
 
         updateThinkingBubble()
+        updateClipboardBubble()
     }
 }
