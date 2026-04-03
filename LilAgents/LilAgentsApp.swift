@@ -51,6 +51,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         soundItem.state = .on
         menu.addItem(soundItem)
 
+        let clipboardItem = NSMenuItem(title: "Clipboard Context", action: #selector(toggleClipboardMonitor(_:)), keyEquivalent: "")
+        clipboardItem.state = (controller?.isClipboardMonitorEnabled ?? true) ? .on : .off
+        menu.addItem(clipboardItem)
+
         // Provider submenu (applies to all characters)
         let providerItem = NSMenuItem(title: "Provider", action: nil, keyEquivalent: "")
         let providerMenu = NSMenu()
@@ -237,6 +241,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleSounds(_ sender: NSMenuItem) {
         WalkerCharacter.soundsEnabled.toggle()
         sender.state = WalkerCharacter.soundsEnabled ? .on : .off
+    }
+
+    @objc func toggleClipboardMonitor(_ sender: NSMenuItem) {
+        let newState = !(controller?.isClipboardMonitorEnabled ?? true)
+        controller?.setClipboardMonitorEnabled(newState)
+        sender.state = newState ? .on : .off
     }
 
     @objc func quitApp() {

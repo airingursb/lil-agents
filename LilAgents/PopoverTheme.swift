@@ -32,6 +32,14 @@ struct PopoverTheme {
     let bubbleFont: NSFont
     let bubbleCornerRadius: CGFloat
 
+    // Clipboard bubble — derived from existing theme colors
+    var bubbleClipboardBorder: NSColor {
+        NSColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 0.7)
+    }
+    var bubbleClipboardText: NSColor {
+        NSColor(red: 0.2, green: 0.45, blue: 0.85, alpha: 1.0)
+    }
+
     // MARK: - Presets
 
     static let teenageEngineering = PopoverTheme(
